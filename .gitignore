@@ -1,0 +1,21 @@
+# Test documents
+test/
+
+# Generated output
+docs/
+images/
+merged/
+
+# Python virtual environment
+mineru/
+
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+
+# OS files
+.DS_Store
+
+# Claude Code settings (local)
+.claude/
