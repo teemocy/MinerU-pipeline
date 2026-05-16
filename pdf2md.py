@@ -166,18 +166,40 @@ def build_toc_tree(doc: pymupdf.Document) -> list[TocNode]:
     return root_nodes
 
 
-def compute_end_pages(nodes: list[TocNode], total_pages: int) -> None:
-    """Assign end_page to each node: start of next sibling minus 1.
+def compute_end_pages(
+    nodes: list[TocNode],
+    total_pages: int,
+    lower_bound: int = 0,
+    upper_bound: int | None = None,
+) -> None:
+    """Assign end_page to each node while preserving page order.
 
-    Mutates nodes in-place.  For the last node at any nesting level,
-    end_page falls back to total_pages - 1.
+    PDF outlines are not always sorted by page number.  We normalize each
+    sibling list into page order before computing boundaries, and we cap child
+    ranges to the page span available inside the parent node.
     """
+    if upper_bound is None:
+        upper_bound = total_pages - 1
+
+    ordered = sorted(nodes, key=lambda node: node.start_page)
+    nodes[:] = [
+        node
+        for node in ordered
+        if lower_bound <= node.start_page <= upper_bound
+    ]
+
     for i, node in enumerate(nodes):
         if i + 1 < len(nodes):
-            node.end_page = nodes[i + 1].start_page - 1
+            next_start = nodes[i + 1].start_page - 1
         else:
-            node.end_page = total_pages - 1
-        compute_end_pages(node.children, total_pages)
+            next_start = upper_bound
+        node.end_page = min(next_start, upper_bound)
+        compute_end_pages(
+            node.children,
+            total_pages,
+            lower_bound=node.start_page,
+            upper_bound=node.end_page,
+        )
 
 
 def fixed_size_split(
@@ -212,6 +234,11 @@ def _collect_chunks_from_tree(
     results: list[tuple[int, int, str]] = []
 
     for node in nodes:
+        children = [
+            child
+            for child in node.children
+            if child.end_page >= child.start_page and child.start_page >= node.start_page
+        ]
         page_count = node.end_page - node.start_page + 1
 
         if page_count <= 0:
@@ -220,12 +247,12 @@ def _collect_chunks_from_tree(
 
         if page_count <= threshold:
             results.append((node.start_page, node.end_page, node.title))
-        elif node.children:
+        elif children:
             # Oversized but has children – recurse into sub-chapters
-            results.extend(_collect_chunks_from_tree(node.children, threshold))
+            results.extend(_collect_chunks_from_tree(children, threshold))
 
             # Capture trailing pages after last child
-            last_child_end = node.children[-1].end_page
+            last_child_end = children[-1].end_page
             if last_child_end < node.end_page:
                 trailing_count = node.end_page - last_child_end
                 if trailing_count <= threshold:
